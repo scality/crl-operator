@@ -20,8 +20,15 @@ on:
         type: boolean
 
 jobs:
-  build:
+  tags:
     runs-on: ubuntu-24.04
+    outputs:
+      # version is the immutable release/build tag; the controller image is always pinned to it.
+      version: ${{ steps.tags.outputs.version }}
+      # extra-tags are additional tags (e.g. "latest") that point at the same content as version.
+      # Both image jobs build from version + extra-tags, so the operator image and the manifests
+      # artifact stay in lockstep.
+      extra-tags: ${{ steps.tags.outputs.extra-tags }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,6 +36,41 @@ jobs:
           # NOTE: We fetch depth so that we can put the right `GIT` reference
           fetch-depth: 0
           ref: ${{ github.ref }}
+      - name: Compute tags
+        id: tags
+        # If `is-development` then suffix the version with `-dev`
+        # If `is-latest` then also add a `latest` tag
+        # If not `is-stable` then suffix `-dev` to `latest`
+        run: |
+          version="$(git describe --tags --always --dirty --match='v[0-9]*')${{ inputs.is-development && '-dev' || '' }}"
+          extra=""
+          if [ "${{ inputs.is-latest }}" = "true" ]; then
+            extra="latest${{ ! inputs.is-stable && '-dev' || '' }}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "extra-tags=${extra}" >> "$GITHUB_OUTPUT"
+
+  operator-image:
+    needs: tags
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.ref }}
+      - name: Compute image refs
+        id: refs
+        env:
+          VERSION: ${{ needs.tags.outputs.version }}
+          EXTRA_TAGS: ${{ needs.tags.outputs.extra-tags }}
+        run: |
+          image="ghcr.io/${{ github.repository }}"
+          refs="${image}:${VERSION}"
+          for tag in $EXTRA_TAGS; do
+            refs="${refs},${image}:${tag}"
+          done
+          echo "refs=${refs}" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Login to the registry
@@ -37,26 +79,47 @@ jobs:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Compute tags
-        id: tags
-        # If `is-development` then suffix tag with `-dev`
-        # If `is-latest` then add `latest` tag
-        # If not `is-stable` then suffix `-dev` to `latest
-        run: |
-          version="$(git describe --tags --always --dirty --match='v[0-9]*')${{ inputs.is-development && '-dev' || '' }}"
-          tags="ghcr.io/${{ github.repository }}:${version}"
-          if [ "${{ inputs.is-latest }}" = "true" ]; then
-            tags="$tags,ghcr.io/${{ github.repository }}:latest${{ ! inputs.is-stable && '-dev' || '' }}"
-          fi
-          echo "tags=$tags" >> $GITHUB_OUTPUT
-          echo "version=$version" >> $GITHUB_OUTPUT
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           build-args:
-            VERSION=${{ steps.tags.outputs.version }}
+            VERSION=${{ needs.tags.outputs.version }}
           push: true
-          tags: ${{ steps.tags.outputs.tags }}
+          tags: ${{ steps.refs.outputs.refs }}
           cache-from: type=gha,scope=crl-operator
           cache-to: type=gha,mode=max,scope=crl-operator
+
+  manifests-image:
+    # Waits for the image: a published artifact must never pin an image that failed to push.
+    needs: [tags, operator-image]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Login to the registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Publishes the config/ tree as an OCI artifact (ghcr.io/<repo>-manifests), pinned to the
+      # versioned operator image. Extra tags (e.g. latest) point at the same artifact, so they keep
+      # pinning that version rather than a floating image tag. flux reads the credentials written
+      # by docker/login-action.
+      - name: Push manifests OCI artifact
+        env:
+          VERSION: ${{ needs.tags.outputs.version }}
+          EXTRA_TAGS: ${{ needs.tags.outputs.extra-tags }}
+        run: |
+          make push-manifests \
+            IMG=ghcr.io/${{ github.repository }}:${VERSION} \
+            MANIFESTS_IMG=ghcr.io/${{ github.repository }}-manifests \
+            VERSION="${VERSION}" \
+            MANIFESTS_EXTRA_TAGS="${EXTRA_TAGS}"
