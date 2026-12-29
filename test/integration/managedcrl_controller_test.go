@@ -460,6 +460,26 @@ var _ = Describe("ManagedCRL Controller", func() {
 				}
 			})
 		}, toTableEntry(testCases))
+
+		It("should delete the ManagedCRL when its issuer is already deleted", func() {
+			mcrlRef := types.NamespacedName{Name: "issuer-deleted-first", Namespace: testNamespace}
+			managedcrl := &crloperatorv1alpha1.ManagedCRL{
+				ObjectMeta: metav1.ObjectMeta{Name: mcrlRef.Name, Namespace: mcrlRef.Namespace},
+				Spec: crloperatorv1alpha1.ManagedCRLSpec{
+					IssuerRef: cmmetav1.IssuerReference{Name: "test-issuer", Kind: "Issuer"},
+				},
+			}
+			Expect(k8sClient.Create(ctx, managedcrl)).To(Succeed())
+			checkSecret(mcrlRef)
+
+			Expect(k8sClient.Delete(ctx, &cmv1.Issuer{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-issuer", Namespace: testNamespace},
+			})).To(Succeed())
+			Expect(k8sClient.Delete(ctx, managedcrl)).To(Succeed())
+			Eventually(func() bool {
+				return errors.IsNotFound(k8sClient.Get(ctx, mcrlRef, &crloperatorv1alpha1.ManagedCRL{}))
+			}, 10*time.Second, time.Second).Should(BeTrue())
+		})
 	})
 })
 
