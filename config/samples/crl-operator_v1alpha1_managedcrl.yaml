@@ -12,4 +12,4 @@ spec:
   expose:
     enabled: true
     ingress:
-      host: crl.example.com
+      hostname: crl.example.com
