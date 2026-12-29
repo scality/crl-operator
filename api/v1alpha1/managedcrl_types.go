@@ -516,7 +516,7 @@ func (mcrl *ManagedCRL) GetCRLDistributionPoint() []string {
 
 	// Add internal URL if enabled
 	if mcrl.IsInternalEnabled() {
-		urls = append(urls, fmt.Sprintf("http://%s.%s.svc/ca.crl", mcrl.GetName(), mcrl.GetNamespace()))
+		urls = append(urls, fmt.Sprintf("http://%s.%s.svc/ca.crl", mcrl.GetService().GetName(), mcrl.GetNamespace()))
 	}
 
 	return urls

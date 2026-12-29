@@ -706,6 +706,16 @@ func checkIssuerConfigured(mcrlRef types.NamespacedName) {
 
 	Expect(retrieved.Status.IssuerConfigured).To(PointTo(BeTrue()))
 
+	retrieved.WithDefaults()
+	if retrieved.IsInternalEnabled() {
+		// The internal URL must use the name of a Service that exists
+		service := retrieved.GetService()
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(service), service)).To(Succeed())
+		Expect(retrieved.GetCRLDistributionPoint()).To(ContainElement(
+			fmt.Sprintf("http://%s.%s.svc/ca.crl", service.Name, service.Namespace),
+		))
+	}
+
 	// Retrieve the Issuer/ClusterIssuer and check it
 	switch retrieved.Spec.IssuerRef.Kind {
 	case "Issuer":
