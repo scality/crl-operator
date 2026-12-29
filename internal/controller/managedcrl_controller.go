@@ -664,7 +664,11 @@ func (r *ManagedCRLReconciler) extractCACertAndKey(secret *corev1.Secret) (*x509
 		return nil, nil, fmt.Errorf("the provided certificate is not a CA certificate")
 	}
 
-	keyBlock, _ := pem.Decode(caKeyPEM)
+	keyBlock, rest := pem.Decode(caKeyPEM)
+	// "openssl ecparam -genkey" writes this block before the key.
+	if keyBlock != nil && keyBlock.Type == "EC PARAMETERS" {
+		keyBlock, _ = pem.Decode(rest)
+	}
 	if keyBlock == nil {
 		return nil, nil, fmt.Errorf("failed to decode CA private key PEM")
 	}
