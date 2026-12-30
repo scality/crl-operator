@@ -2,5 +2,15 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "github>scality/platform-renovate"
+  ],
+  "packageRules": [
+    {
+      "description": "The cert-manager CRDs used by the tests and the Go module come from the same release",
+      "groupName": "cert-manager",
+      "matchPackageNames": [
+        "cert-manager/cert-manager",
+        "github.com/cert-manager/cert-manager"
+      ]
+    }
   ]
 }
