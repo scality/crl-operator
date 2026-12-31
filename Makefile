@@ -1,5 +1,9 @@
+# VERSION tags the operator image and the manifests artifact. CI passes it explicitly.
+VERSION ?= $(shell git describe --tags --always --dirty --match='v[0-9]*')
+# REGISTRY is the registry and namespace for the operator's published images and artifacts.
+REGISTRY ?= ghcr.io/scality
 # Image URL to use all building/pushing image targets
-IMG ?= controller:latest
+IMG ?= $(REGISTRY)/crl-operator:$(VERSION)
 # YEAR defines the year value used for substituting the YEAR placeholder in the boilerplate header.
 YEAR ?= $(shell date +%Y)
 
@@ -270,3 +274,47 @@ endef
 define gomodver
 $(shell go list -m -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' $(1) 2>/dev/null)
 endef
+
+##@ Flux OCI manifests
+# Everything below publishes the operator's config/ tree as an OCI artifact that Flux can
+# consume directly (OCIRepository + Kustomization). It is intentionally kept separate from the
+# kubebuilder scaffolding above.
+
+# MANIFESTS_IMG is the OCI artifact repository (no tag) for the config/ bundle.
+MANIFESTS_IMG ?= $(REGISTRY)/crl-operator-manifests
+# MANIFESTS_EXTRA_TAGS are extra tags to also point at the published artifact (e.g. "latest"),
+# space-separated. They reference the SAME artifact, so - like VERSION - they pin the controller
+# image at IMG (a specific version), never a floating tag: a `latest` manifests bundle must keep
+# pinning the controller version it was built for, otherwise it would break on the next release.
+MANIFESTS_EXTRA_TAGS ?=
+
+FLUX ?= $(LOCALBIN)/flux
+# renovate: datasource=github-releases depName=fluxcd/flux2
+FLUX_VERSION ?= v2.8.8
+
+.PHONY: flux
+flux: ## Download flux CLI locally if necessary.
+ifeq (,$(wildcard $(FLUX)))
+ifeq (,$(shell which flux 2>/dev/null))
+	@{ \
+	set -e ;\
+	mkdir -p $(dir $(FLUX)) ;\
+	OS=$(shell go env GOOS) && ARCH=$(shell go env GOARCH) && \
+	curl -sSL https://github.com/fluxcd/flux2/releases/download/$(FLUX_VERSION)/flux_$(patsubst v%,%,$(FLUX_VERSION))_$${OS}_$${ARCH}.tar.gz | tar -xzf - -C $(LOCALBIN) flux ;\
+	chmod +x $(FLUX) ;\
+	}
+else
+FLUX = $(shell which flux)
+endif
+endif
+
+.PHONY: push-manifests
+push-manifests: kustomize flux ## Publish config/ as an OCI artifact for Flux, pinned to IMG (a specific version).
+	cd config/manager && "$(KUSTOMIZE)" edit set image controller=$(IMG)
+	"$(FLUX)" push artifact oci://$(MANIFESTS_IMG):$(VERSION) \
+		--path=./config \
+		--source="$(shell git config --get remote.origin.url)" \
+		--revision="$(VERSION)@sha1:$(shell git rev-parse HEAD)"
+	for tag in $(MANIFESTS_EXTRA_TAGS); do \
+		"$(FLUX)" tag artifact oci://$(MANIFESTS_IMG):$(VERSION) --tag $$tag ; \
+	done
