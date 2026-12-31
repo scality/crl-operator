@@ -72,6 +72,11 @@ func (v *ManagedCRLValidator) ValidateUpdate(ctx context.Context, oldObj, newObj
 	logger := managedcrllog.WithValues("name", newObj.GetName()).WithValues("namespace", newObj.GetNamespace())
 	logger.Info("Validation for ManagedCRL upon update")
 
+	// The issuer may already be gone: a rejection here would block the finalizer removal forever.
+	if !newObj.DeletionTimestamp.IsZero() {
+		return nil, nil
+	}
+
 	return nil, validationManagedCRL(logger, ctx, v.client, newObj)
 }
 

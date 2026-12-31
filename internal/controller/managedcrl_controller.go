@@ -797,9 +797,9 @@ func (r *ManagedCRLReconciler) handleFinalization(logger logr.Logger, ctx contex
 		if apierrors.IsNotFound(err) {
 			// Issuer no longer exists, nothing to clean up
 			logger.Info("issuer not found, skipping cleanup")
-		} else {
-			return fmt.Errorf("failed to get issuer: %w", err)
+			return nil
 		}
+		return fmt.Errorf("failed to get issuer: %w", err)
 	}
 
 	var originalIssuer client.Object
